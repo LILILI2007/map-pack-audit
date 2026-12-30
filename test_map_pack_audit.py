@@ -82,6 +82,38 @@ class Checks(unittest.TestCase):
     def test_no_maps(self):
         self.write([("package/package.json", b"{}"), ("package/index.map", b"")])
         self.assertEqual(tool.audit(self.path)["issues"], [dict(reason="no-maps")])
+        self.assertEqual(tool.check_links(self.path)["issues"], [dict(reason="no-code")])
+
+    def links(self, raw):
+        self.write([("package/package.json", b"{}"), ("package/lib/a.d.cts", raw),
+                    ("package/data/a b.map", b"{}")])
+        return tool.check_links(self.path)
+
+    def test_final_comment(self):
+        for marker in [b"//# ", b"//@"]:
+            raw = b"x;\r\n  " + marker + b"sourceMappingURL=../data/a%20b.map\r\n\n"
+            self.assertEqual(self.links(raw)["linked"], 1)
+
+    def test_link_case(self):
+        self.assertEqual(self.links(b"//# sourceMappingURL=../data/A%20b.map")["issues"],
+                         [dict(file="lib/a.d.cts", reason="missing-map", target="data/A b.map")])
+
+    def test_ignore_earlier_comment(self):
+        data = self.links(b"//# sourceMappingURL=a.map\nexport {}")
+        self.assertTrue(data["ok"])
+        self.assertEqual(data["linked"], 0)
+
+    def test_inline(self):
+        self.assertEqual(self.links(b"//# sourceMappingURL=data:application/json,{}")["inline"], 1)
+
+    def test_remote_link(self):
+        data = self.links(b"//# sourceMappingURL=https://example.org/private")
+        self.assertFalse(data["ok"])
+        self.assertNotIn("private", str(data))
+
+    def test_invalid_link_encoding(self):
+        self.assertEqual(self.links(b"//# sourceMappingURL=\xff")["issues"][0]["reason"],
+                         "invalid-encoding")
 
     def test_layout(self):
         for name in ["x", "package/../x", "package/package.json", "package//x"]:

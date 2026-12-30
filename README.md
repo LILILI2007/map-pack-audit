@@ -49,6 +49,32 @@ files to ["dist","src"], repack and rerun. Otherwise disable the
 unwanted maps and rebuild in a clean output folder. Check embedded
 sources for private content before publication too.
 
+## Check whether the map itself shipped
+
+If a pack rule excludes one .map, checking the remaining maps can
+still pass. See the [vscode-web report](https://github.com/Felx-B/vscode-web/issues/52).
+Run both stages for packages that should ship external maps.
+
+~~~sh
+python -I -S tools/map_pack_audit.py package.tgz --links-only &&
+  python -I -S tools/map_pack_audit.py package.tgz
+~~~
+
+The first stage reads .js, .mjs, .cjs, .ts, .mts and .cts files.
+It checks a final standalone line like `//# sourceMappingURL=demo.js.map`
+or the older //@ form. It resolves the path relative to that file.
+For missing-map, restore the indicated target or disable source map
+generation and clean the output before rebuilding.
+
+JSON lists the file count, linked targets found and inline data URLs
+counted without decoding. No matching code files gives exit 1. Files
+without a recognized final directive pass. This is a check for common
+compiler output, not a JavaScript parser. Block comments, trailing
+code, whitespace inside URLs and earlier directives are ignored.
+It cannot distinguish a matching line inside nonstandard syntax.
+The same 16 MiB individual and 64 MiB combined limits apply to code
+in this mode. Target contents are not checked in this stage.
+
 ## Reading the results
 
 * Counts are source entries, including repeated references. The index
@@ -67,12 +93,12 @@ sources for private content before publication too.
 
 ## Scope
 
-Checks external flat [version 3 maps](https://tc39.es/ecma426/2024/)
+The default mode checks external flat [version 3 maps](https://tc39.es/ecma426/2024/)
 ending in .js.map, .cjs.map, .mjs.map, .ts.map, .cts.map or .mts.map
 including declaration maps. Indexed maps and malformed source lists
 are findings. Inline data URLs, missing map files, mapping accuracy,
 sourceMappingURL comments and consumer-specific resolution are outside
-scope. An empty sources array contributes zero entries.
+its scope. An empty sources array contributes zero entries.
 
 Use trusted npm pack gzip tarballs containing regular files under
 package/ with package.json. Duplicate files and links are unsupported.
