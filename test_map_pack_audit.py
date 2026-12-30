@@ -1,0 +1,101 @@
+import io
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tarfile
+import tempfile
+import unittest
+from unittest.mock import patch
+
+import map_pack_audit as tool
+
+
+class Checks(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.path = Path(tmp.name) / "fixture.tgz"
+
+    def write(self, rows):
+        with tarfile.open(self.path, "w:gz") as archive:
+            for name, body in rows:
+                item = tarfile.TarInfo(name)
+                item.size = len(body)
+                archive.addfile(item, io.BytesIO(body))
+
+    def check(self, sources, files=(), strict=False, **fields):
+        raw = json.dumps(dict(version=3, sources=sources, **fields)).encode()
+        self.write([("package/package.json", b"{}"), ("package/lib/a.d.mts.map", raw)]
+                   + [("package/" + f, b"x") for f in files])
+        return tool.audit(self.path, strict)
+
+    def test_later_member(self):
+        data = self.check(["../src/a.ts"], ["src/a.ts"])
+        self.assertTrue(data["ok"])
+        self.assertEqual(data["packed"], 1)
+
+    def test_content_by_index(self):
+        data = self.check(["a", "b", "c"], ["lib/b"], sourcesContent=["private", None])
+        self.assertEqual(data["issues"], [dict(reason="missing-source", index=2,
+                                             map="lib/a.d.mts.map", target="lib/c")])
+        self.assertEqual((data["packed"], data["embedded"]), (1, 1))
+        self.assertNotIn("private", str(data))
+
+    def test_case(self):
+        self.assertFalse(self.check(["a"], ["lib/A"])["ok"])
+
+    def test_source_root(self):
+        for root in ["../src", "../src/"]:
+            self.assertTrue(self.check(["a%20b.ts"], ["src/a b.ts"], sourceRoot=root)["ok"])
+
+    def test_empty_content(self):
+        self.assertTrue(self.check(["a"], sourcesContent=[""])["ok"])
+        self.assertFalse(self.check(["a"], strict=True, sourcesContent=[""])["ok"])
+        self.assertTrue(self.check(["a"], ["lib/a"], True, sourcesContent=[""])["ok"])
+
+    def test_outside(self):
+        for path in ["../../a", "%2e%2e/../a"]:
+            self.assertEqual(self.check([path])["issues"][0]["reason"], "outside-package")
+
+    def test_nonlocal(self):
+        for path in ["https://example.org/a?private", "/src/a", "C:\\x", "webpack://app"]:
+            data = self.check([path])
+            self.assertEqual(data["issues"][0]["reason"], "nonlocal-or-unsupported")
+            self.assertNotIn(path, str(data))
+            self.assertTrue(self.check([path], sourcesContent=["embedded"])["ok"])
+
+    def test_null(self):
+        self.assertEqual(self.check([None])["issues"][0]["reason"], "unnamed")
+        self.assertTrue(self.check([None], sourcesContent=["text"])["ok"])
+
+    def test_invalid_map(self):
+        for fields in [dict(sections=[]), dict(sourceRoot=0), dict(sourcesContent=1),
+                       dict(sourcesContent=[0]), dict(sourcesContent=[None, "a"])]:
+            self.assertEqual(self.check(["a"], **fields)["issues"][0]["reason"],
+                             "invalid-or-unsupported-map")
+
+    def test_invalid_json(self):
+        self.write([("package/package.json", b"{}"), ("package/index.cjs.map", b"{")])
+        self.assertFalse(tool.audit(self.path)["ok"])
+
+    def test_no_maps(self):
+        self.write([("package/package.json", b"{}"), ("package/index.map", b"")])
+        self.assertEqual(tool.audit(self.path)["issues"], [dict(reason="no-maps")])
+
+    def test_layout(self):
+        for name in ["x", "package/../x", "package/package.json", "package//x"]:
+            self.write([("package/package.json", b"{}"), (name, b"")])
+            with self.assertRaises(ValueError):
+                tool.audit(self.path)
+
+    def test_limit(self):
+        with patch.object(tool, "LIMIT", 2), self.assertRaises(ValueError):
+            self.check(["a"])
+
+    def test_cli_bad_archive(self):
+        self.path.write_bytes(b"garbage")
+        p = subprocess.run([sys.executable, "-I", tool.__file__, self.path], capture_output=True)
+        self.assertEqual(p.returncode, 2)
+        self.assertFalse(p.stdout)
+        self.assertNotIn(b"Traceback", p.stderr)
