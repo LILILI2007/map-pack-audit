@@ -1,3 +1,4 @@
+import base64
 import io
 import json
 from pathlib import Path
@@ -29,6 +30,32 @@ class Checks(unittest.TestCase):
         self.write([("package/package.json", b"{}"), ("package/lib/a.d.mts.map", raw)]
                    + [("package/" + f, b"x") for f in files])
         return tool.audit(self.path, strict)
+
+    def test_inline(self):
+        data = dict(version=3, sources=["../a.ts", "b.ts", "c.ts"],
+                    sourcesContent=[None, "fixture", ""])
+        code = (b"//# sourceMappingURL=data:application/json;charset=UTF-8;base64," +
+                base64.b64encode(json.dumps(data).encode()))
+        self.write([("package/package.json", b"{}"), ("package/lib/demo.js", code),
+                    ("package/a.ts", b"a"), ("package/lib/other.js.map", b"bad")])
+        result = tool.audit(self.path, inline_only=True)
+        self.assertEqual(result, dict(maps=1, embedded=2, packed=1, issues=[], ok=True))
+        self.assertEqual(tool.audit(self.path, strict_empty=True, inline_only=True)["issues"],
+                         [dict(map="lib/demo.js", index=2, reason="missing-source", target="lib/c.ts")])
+
+    def test_inline_invalid(self):
+        for url in (b"data:application/json;base64,!", b"data:text/plain;base64,YQ==",
+                    b"data:application/json;base64,e30=", b"data:application/json,%7B%7D"):
+            self.write([("package/package.json", b"{}"),
+                        ("package/a.js", b"//# sourceMappingURL=" + url)])
+            self.assertEqual(tool.audit(self.path, inline_only=True)["issues"],
+                             [dict(map="a.js", reason="invalid-or-unsupported-map")])
+            self.assertTrue(tool.check_links(self.path)["ok"])
+
+    def test_inline_ignores_external(self):
+        self.write([("package/package.json", b"{}"),
+                    ("package/a.js", b"//# sourceMappingURL=a.js.map")])
+        self.assertEqual(tool.audit(self.path, inline_only=True)["issues"], [dict(reason="no-maps")])
 
     def test_later_member(self):
         data = self.check(["../src/a.ts"], ["src/a.ts"])

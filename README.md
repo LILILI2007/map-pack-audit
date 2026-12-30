@@ -75,6 +75,33 @@ It cannot distinguish a matching line inside nonstandard syntax.
 The same 16 MiB individual and 64 MiB combined limits apply to code
 in this mode. Target contents are not checked in this stage.
 
+## Check inline maps
+
+TypeScript's `--inlineSourceMap` puts the map in the emitted code.
+The original source text is a separate option,
+[`--inlineSources`](https://www.typescriptlang.org/tsconfig/inlineSources.html).
+To check a package built with inline maps, run
+
+~~~sh
+python -I -S tools/map_pack_audit.py demo-fixture-1.0.0.tgz --inline-only
+~~~
+
+In a fresh copy of the example, compile with
+`tsc --inlineSourceMap --rootDir src --outDir dist src/demo.ts`
+and pack only dist/. With TypeScript 5.9.3 the check reported src/demo.ts
+missing. Including src/ or rebuilding with `--inlineSources` fixed the
+finding. Both approaches publish source code. Check distribution rights
+and review the actual contents before release.
+
+This mode uses the same final-line and code size rules as `--links-only`.
+It accepts standard padded base64 JSON data URLs with media type
+`application/json` and optional `charset=utf-8`. Unsupported data URLs
+and malformed maps yield `invalid-or-unsupported-map`. The report's
+`map` field names the containing code file. Relative sources resolve
+from that file's directory. Use `--strict-empty` to check empty entries.
+External maps are ignored. No inline maps gives `no-maps` and exit 1.
+For a mixed package, run the default audit separately too.
+
 ## Reading the results
 
 * Counts are source entries, including repeated references. The index
