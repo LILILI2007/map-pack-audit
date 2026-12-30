@@ -31,6 +31,27 @@ class Checks(unittest.TestCase):
                    + [("package/" + f, b"x") for f in files])
         return tool.audit(self.path, strict)
 
+    def test_css_targets(self):
+        for code in (b"/*# sourceMappingURL=a.css.map */", b".a{}/*# sourceMappingURL=a.css.map*/"):
+            self.write([("package/package.json", b"{}"), ("package/lib/a.css", code),
+                        ("package/a.js", b"//# sourceMappingURL=other.js.map")])
+            self.assertEqual(tool.check_links(self.path, css=True)["issues"],
+                             [dict(file="lib/a.css", reason="missing-map", target="lib/a.css.map")])
+
+    def test_css_map(self):
+        self.write([("package/package.json", b"{}"), ("package/b.js.map", b"bad"),
+                    ("package/lib/a.css.map", b'{"version":3,"sources":["../src/a.scss"]}')])
+        result = tool.audit(self.path, css=True)
+        self.assertEqual(result["issues"], [dict(map="lib/a.css.map", index=0,
+                                                 target="src/a.scss", reason="missing-source")])
+
+    def test_css_inline(self):
+        url = b"data:application/json;base64," + base64.b64encode(b'{"version":3,"sources":["a.scss"]}')
+        self.write([("package/package.json", b"{}"), ("package/a.scss", b"x"),
+                    ("package/a.css", b".a{}/*# sourceMappingURL=" + url + b" */")])
+        self.assertEqual(tool.audit(self.path, inline_only=True, css=True)["packed"], 1)
+        self.assertEqual(tool.check_links(self.path, css=True)["inline"], 1)
+
     def test_inline(self):
         data = dict(version=3, sources=["../a.ts", "b.ts", "c.ts"],
                     sourcesContent=[None, "fixture", ""])

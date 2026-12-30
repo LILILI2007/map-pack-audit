@@ -1,4 +1,4 @@
-"""Check JS and TypeScript source maps in an npm pack tarball."""
+"""Check JS, TypeScript and CSS source maps in an npm pack tarball."""
 import argparse
 import base64
 import json
@@ -13,9 +13,13 @@ SUFFIXES = (".js.map", ".mjs.map", ".cjs.map", ".ts.map", ".mts.map", ".cts.map"
 LIMIT = 16 * 1024 * 1024
 CODE = (".js", ".cjs", ".mjs", ".ts", ".cts", ".mts")
 DIRECTIVE = re.compile(rb"//[#@][ \t]*sourceMappingURL=([^\s]+)")
+CSS_DIRECTIVE = re.compile(rb"/\*[#@][ \t]*sourceMappingURL=([^\s*]+)[ \t]*\*/$")
 
 
-def inventory(filename, links_only=False):
+def inventory(filename, links_only=False, css=False):
+    suffixes = CODE if links_only else SUFFIXES
+    if css:
+        suffixes = (".css",) if links_only else (".css.map",)
     files, selected = set(), {}
     size = 0
     with tarfile.open(filename, "r|gz") as archive:
@@ -32,7 +36,7 @@ def inventory(filename, links_only=False):
             if path in files:
                 raise ValueError("duplicate member")
             files.add(path)
-            if path.endswith(CODE if links_only else SUFFIXES):
+            if path.endswith(suffixes):
                 size += item.size
                 if item.size > LIMIT or size > LIMIT * 4:
                     raise ValueError("size limit")
@@ -83,7 +87,7 @@ def entries(raw):
 def directives(code):
     for path, raw in sorted(code.items()):
         line = raw.rstrip().replace(b"\r", b"\n").rsplit(b"\n", 1)[-1].strip()
-        match = DIRECTIVE.fullmatch(line)
+        match = CSS_DIRECTIVE.search(line) if path.endswith(".css") else DIRECTIVE.fullmatch(line)
         if match:
             yield path, match[1]
 
@@ -99,8 +103,8 @@ def inline_bytes(url):
     return raw
 
 
-def check_links(filename):
-    files, code = inventory(filename, links_only=True)
+def check_links(filename, css=False):
+    files, code = inventory(filename, links_only=True, css=css)
     issues = []
     inline = linked = 0
     if not code:
@@ -123,8 +127,8 @@ def check_links(filename):
     return dict(files=len(code), inline=inline, linked=linked, issues=issues, ok=not issues)
 
 
-def audit(filename, strict_empty=False, inline_only=False):
-    files, selected = inventory(filename, links_only=inline_only)
+def audit(filename, strict_empty=False, inline_only=False, css=False):
+    files, selected = inventory(filename, links_only=inline_only, css=css)
     if inline_only:
         maps = {path: url for path, url in directives(selected) if url[:5].lower() == b"data:"}
     else:
@@ -158,6 +162,8 @@ def audit(filename, strict_empty=False, inline_only=False):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("tarball")
+    parser.add_argument("--css", action="store_true",
+                        help="select CSS files and maps instead of JS and TypeScript")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--links-only", action="store_true",
                       help="check final sourceMappingURL line targets instead of source lists")
@@ -169,8 +175,8 @@ def main(argv=None):
     if args.links_only and args.strict_empty:
         parser.error("--strict-empty cannot be used with --links-only")
     try:
-        report = (check_links(args.tarball) if args.links_only else
-                  audit(args.tarball, args.strict_empty, args.inline_only))
+        report = (check_links(args.tarball, args.css) if args.links_only else
+                  audit(args.tarball, args.strict_empty, args.inline_only, args.css))
     except (OSError, EOFError, tarfile.TarError, ValueError, zlib.error, OverflowError):
         print("Cannot read npm tarball. Check layout, format and size limits.", file=sys.stderr)
         return 2

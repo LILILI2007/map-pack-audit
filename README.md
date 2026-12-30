@@ -1,6 +1,6 @@
 # Map Pack Audit
 
-Find missing sources behind JavaScript and TypeScript declaration maps
+Find missing sources behind JavaScript, CSS and TypeScript declaration maps
 in a finished npm tarball. A local build can work because src/ is still
 on disk. Your editor or bundler may lose that directory after installation.
 See reports from [rrule](https://github.com/jkbrzt/rrule/issues/522)
@@ -101,6 +101,30 @@ and malformed maps yield `invalid-or-unsupported-map`. The report's
 from that file's directory. Use `--strict-empty` to check empty entries.
 External maps are ignored. No inline maps gives `no-maps` and exit 1.
 For a mixed package, run the default audit separately too.
+
+## Check stylesheets separately
+
+An npm tarball can pass JavaScript checks while a CSS map points to
+an omitted stylesheet. See [an example of missing CSS map sources](https://github.com/p4535992/foundryvtt-chat-media/issues/4).
+Use `--css` to select stylesheets instead of JavaScript and TypeScript.
+For mixed packages, run both selections.
+
+~~~sh
+python -I -S tools/map_pack_audit.py library.tgz --css --links-only
+python -I -S tools/map_pack_audit.py library.tgz --css
+python -I -S tools/map_pack_audit.py library.tgz --css --inline-only
+~~~
+
+The first command checks map links in .css files. Use the second for
+external .css.map files and the third for inline maps. A source check
+fails if the selected kind of map is absent. In a local esbuild 0.25.12
+build with `--sourcemap --sources-content=false`, the map link passed
+but the external source check caught an omitted src/theme.css.
+
+CSS link and inline checks recognize a final single-line block comment
+like `/*# sourceMappingURL=theme.css.map */`, including after minified
+code. They ignore multiline directives and URLs containing whitespace
+or literal asterisks. They do not parse CSS or check imported assets.
 
 ## Reading the results
 
